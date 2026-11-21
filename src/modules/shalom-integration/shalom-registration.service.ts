@@ -216,12 +216,30 @@ export class ShalomRegistrationService {
       const job = await this.client.registerOrder<{
         jobId: string;
         status: string;
+        order?: {
+          id?: string;
+          orden?: string | null;
+          codigo?: string | null;
+          status?: string;
+        } | null;
       }>(credentials.tenantId, credentials.apiKey, payload, idempotencyKey);
+
+      // El microservicio devuelve jobId vacio cuando el externalRef ya fue
+      // usado por una guia anterior (la venta ya tuvo guia). No se puede
+      // guardar en la columna UUID y tampoco reutilizar la guia.
+      const jobId = job.jobId?.trim() || null;
+      if (!jobId) {
+        throw new BadRequestException(
+          job.order?.orden
+            ? `Shalom ya tiene la guia ${job.order.orden} para este envio. Genera una nueva guia o revisa la orden anterior.`
+            : 'Shalom no devolvio un identificador de registro. Intenta nuevamente.',
+        );
+      }
 
       await this.prisma.ventaEnvio.update({
         where: { id: envio.id },
         data: {
-          shalomJobId: job.jobId,
+          shalomJobId: jobId,
           shalomEstado: job.status,
           shalomOrigen: originAgency,
           shalomError: null,
@@ -677,6 +695,29 @@ export class ShalomRegistrationService {
       } catch (error) {
         this.logger.warn(
           `No se pudo revertir el despacho del envio ${envio.venta.publicId}: ${
+            error instanceof Error ? error.message : 'error desconocido'
+          }`,
+        );
+      }
+    }
+
+    // Se libera el externalRef en el microservicio para que el mismo enlace
+    // pueda generar una guia nueva sin chocar con la anterior.
+    if (envio.shalomOrden) {
+      try {
+        const credentials = await this.integration.requireCredentials(
+          envio.venta.empresaId,
+        );
+        await this.client.releaseOrderRef(
+          envio.shalomOrden,
+          credentials.apiKey,
+        );
+        this.logger.log(
+          `externalRef liberado para la guia ${envio.shalomOrden} (${envio.venta.publicId})`,
+        );
+      } catch (error) {
+        this.logger.warn(
+          `No se pudo liberar la guia ${envio.shalomOrden}: ${
             error instanceof Error ? error.message : 'error desconocido'
           }`,
         );

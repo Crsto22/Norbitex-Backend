@@ -203,3 +203,49 @@ describe('ShalomRegistrationService.applyRegistration', () => {
     expect(data.shalomCodigo).toBe('KMPN');
   });
 });
+
+describe('ShalomRegistrationService.markGuideCanceled', () => {
+  function build(envio: Record<string, unknown>) {
+    const prisma = {
+      ventaEnvio: {
+        findUnique: jest.fn().mockResolvedValue(envio),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      ventaEnvioHistorial: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const integration = {
+      requireCredentials: jest.fn().mockResolvedValue({ apiKey: 'api-key' }),
+    };
+    const client = {
+      releaseOrderRef: jest.fn().mockResolvedValue({ released: true }),
+    };
+    const sales = { revertShalomDispatch: jest.fn() };
+
+    const service = new ShalomRegistrationService(
+      prisma as never,
+      integration as never,
+      client as never,
+      sales as never,
+    );
+
+    return { prisma, client, service };
+  }
+
+  it('libera el externalRef de la guia para poder generar una nueva', async () => {
+    const { client, prisma, service } = build({
+      id: 1n,
+      estadoLogistico: VentaEnvioEstadoLogistico.POR_DESPACHAR,
+      shalomOrden: '104730513',
+      shalomCodigo: 'KMPN',
+      shalomRecibidoEn: null,
+      venta: { empresaId: 1n, publicId: 'venta-1' },
+    });
+
+    await service.markGuideCanceled(1n, 'Guía vencida');
+
+    expect(client.releaseOrderRef).toHaveBeenCalledWith('104730513', 'api-key');
+    const data = prisma.ventaEnvio.update.mock.calls[0][0].data;
+    expect(data.shalomOrden).toBeNull();
+    expect(data.shalomCodigo).toBeNull();
+  });
+});

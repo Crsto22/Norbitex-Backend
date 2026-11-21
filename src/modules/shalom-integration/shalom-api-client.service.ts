@@ -54,6 +54,18 @@ export class ShalomApiClientService {
     );
   }
 
+  /**
+   * Libera el externalRef de una orden anulada para que el mismo envio pueda
+   * generar una guia nueva.
+   */
+  releaseOrderRef<T>(orden: string, apiKey: string) {
+    return this.request<T>(
+      `/v1/orders/by-order/${encodeURIComponent(orden)}/release`,
+      apiKey,
+      { method: 'POST' },
+    );
+  }
+
   login<T>(tenantId: string, apiKey: string) {
     return this.request<T>(`/v1/sessions/${tenantId}/login`, apiKey, {
       method: 'POST',

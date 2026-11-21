@@ -96,6 +96,8 @@ Si el paquete no se recepciona en la agencia dentro de `SHALOM_ORDER_EXPIRY_HOUR
 - **Sin recepción en agencia** (`shalom_recibido_en` vacío): se revierte el despacho automático
   (se elimina la entrega, se devuelven las cantidades), el envío vuelve a Pendiente, se limpian
   orden/código y se habilita generar una nueva guía (el botón dice “Generar nueva guía”).
+  Además se **libera el `externalRef` en el microservicio** (`POST /v1/orders/by-order/:orden/release`)
+  para que el mismo enlace pueda crear una guía nueva sin chocar con la anterior.
 - **Ya recepcionada** (`shalom_recibido_en` con fecha, es decir llegó `EN_ORIGEN`): no se retrocede;
   se marca Incidencia con la nota correspondiente.
 
