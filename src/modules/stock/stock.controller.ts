@@ -5,9 +5,12 @@ import {
   Param,
   Post,
   Query,
+  Res,
+  StreamableFile,
   UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { RequireModule } from '../../common/decorators/require-module.decorator';
 import { ModuleAccessGuard } from '../../common/guards/module-access.guard';
@@ -90,6 +93,31 @@ export class StockController {
       getCommercialScope(user),
       query,
     );
+  }
+
+  @Get('kardex/:variantPublicId/export')
+  @RequireModule('stock-kardex')
+  async exportKardexByVariantPublicId(
+    @CurrentUser() user: JwtPayload,
+    @Param('variantPublicId') variantPublicId: string,
+    @Query() query: FindStockKardexQueryDto,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const file = await this.stockService.exportKardexByVariant(
+      this.getEmpresaId(user),
+      getCommercialScope(user),
+      variantPublicId,
+      query,
+    );
+
+    response.set({
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${file.fileName}"`,
+      'Content-Length': file.buffer.length,
+    });
+
+    return new StreamableFile(file.buffer);
   }
 
   @Get('kardex/:variantPublicId')

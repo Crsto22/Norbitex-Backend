@@ -4,6 +4,7 @@ import {
   StockMovimientoDireccion,
   StockMovimientoTipo,
 } from '@prisma/client';
+import ExcelJS from 'exceljs';
 import { StockService } from './stock.service';
 
 describe('StockService', () => {
@@ -262,6 +263,96 @@ describe('StockService', () => {
         valorMovimiento: '32',
       }),
     );
+  });
+
+  it('exporta el kardex de la variante a excel', async () => {
+    const variant = {
+      id: 3n,
+      publicId: 'variant-uuid-1',
+      sku: 'SKU-1',
+      codigoBarras: '750123',
+      producto: {
+        id: 9n,
+        publicId: 'prod_1',
+        nombre: 'Polo',
+        tipo: 'normal',
+      },
+      productoColor: { color: { nombre: 'Unico', hex: '#000000' } },
+      talla: { nombre: 'U' },
+    };
+    const movement = {
+      id: 10n,
+      direccion: StockMovimientoDireccion.entrada,
+      tipo: StockMovimientoTipo.entrada_manual,
+      cantidad: 4,
+      stockAnterior: 6,
+      stockPosterior: 10,
+      costoUnitario: new Prisma.Decimal(8),
+      costoPromedioAnterior: new Prisma.Decimal(5),
+      costoPromedioPosterior: new Prisma.Decimal('6.2'),
+      valorMovimiento: new Prisma.Decimal(32),
+      valorStockAnterior: new Prisma.Decimal(30),
+      valorStockPosterior: new Prisma.Decimal(62),
+      motivo: 'Compra',
+      referenciaTipo: null,
+      referenciaId: null,
+      createdAt: new Date('2026-08-17T10:00:00Z'),
+      sucursal: { id: 2n, nombre: 'Tienda', tipo: 'tienda' },
+      productoVariante: variant,
+      creadoPor: { id: 1n, nombre: 'Ana', apellido: 'Perez' },
+      traspaso: null,
+    };
+    const prisma = {
+      productoVariante: { findFirst: jest.fn().mockResolvedValue(variant) },
+      sucursal: {
+        findUnique: jest.fn().mockResolvedValue({ nombre: 'Tienda' }),
+      },
+      stockMovimiento: {
+        findMany: jest.fn().mockResolvedValue([]),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      $transaction: jest.fn().mockResolvedValue([
+        [movement],
+        1,
+        [
+          {
+            direccion: StockMovimientoDireccion.entrada,
+            cantidad: 4,
+            valorMovimiento: new Prisma.Decimal(32),
+          },
+        ],
+      ]),
+    };
+    const scoped = {
+      userId: 1n,
+      branchId: null,
+      visibility: 'todas',
+      isOwner: true,
+    };
+
+    const file = await new StockService(prisma as never).exportKardexByVariant(
+      1n,
+      scoped as never,
+      'variant-uuid-1',
+      {},
+    );
+
+    expect(file.fileName).toMatch(/^kardex-SKU-1-\d{4}-\d{2}-\d{2}\.xlsx$/);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(file.buffer as unknown as ArrayBuffer);
+    const sheet = workbook.getWorksheet('Kardex')!;
+
+    expect(sheet.getCell('A1').value).toBe('Kardex de inventario');
+    expect(sheet.getCell('A13').value).toBe('Fecha');
+    expect(sheet.getCell('A14').value).toBe('17/08/2026');
+    expect(sheet.getCell('C14').value).toBe('Entrada manual');
+    expect(sheet.getCell('D14').value).toBe('Entrada');
+    expect(sheet.getCell('E14').value).toBe(4);
+    expect(sheet.getCell('J14').value).toBe(32);
+    expect(sheet.getCell('L14').value).toBe('Tienda');
+    expect(sheet.getCell('O14').value).toBe('Ana Perez');
+    expect(sheet.autoFilter).toBe('A13:O14');
   });
 
   it('lista variantes para seleccionar Kardex con filtros y paginacion', async () => {

@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import {
   Prisma,
   ProductoTipo,
@@ -108,6 +109,87 @@ const transferInclude = {
     orderBy: { id: 'asc' as const },
   },
 } satisfies Prisma.StockTraspasoInclude;
+
+const MAX_KARDEX_EXPORT_ROWS = 50_000;
+
+const kardexMovementLabels: Record<string, string> = {
+  saldo_apertura: 'Saldo de apertura',
+  stock_inicial: 'Stock inicial',
+  entrada_manual: 'Entrada manual',
+  salida_manual: 'Salida manual',
+  ajuste_producto: 'Ajuste de producto',
+  venta: 'Venta',
+  anulacion_venta: 'Anulación de venta',
+  nota_credito: 'Nota de crédito',
+  traspaso_entrada: 'Traspaso recibido',
+  traspaso_salida: 'Traspaso enviado',
+};
+
+const kardexDateFormatter = new Intl.DateTimeFormat('es-PE', {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  timeZone: 'America/Lima',
+});
+
+const kardexTimeFormatter = new Intl.DateTimeFormat('es-PE', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+  timeZone: 'America/Lima',
+});
+
+function formatKardexDate(value: string) {
+  const onlyDate = value.slice(0, 10);
+  if (value.length <= 10 && /^\d{4}-\d{2}-\d{2}$/.test(onlyDate)) {
+    const [year, month, day] = onlyDate.split('-');
+    return `${day}/${month}/${year}`;
+  }
+  return kardexDateFormatter.format(new Date(value));
+}
+
+type KardexExportMovement = {
+  createdAt: string;
+  tipo: string;
+  direccion: string;
+  cantidad: number;
+  stockAnterior: number;
+  stockPosterior: number;
+  costoUnitario: string | null;
+  costoPromedioPosterior: string | null;
+  valorMovimiento: string | null;
+  valorStockPosterior: string | null;
+  motivo: string | null;
+  referenciaTipo: string | null;
+  referenciaId: string | null;
+  traspasoPublicId: string | null;
+  sucursal: { nombre: string };
+  creadoPor: { nombre: string; apellido: string | null } | null;
+};
+
+type KardexExportData = {
+  producto: {
+    nombre: string;
+    sku: string | null;
+    codigoBarras: string | null;
+    color: { nombre: string } | null;
+    talla: string | null;
+    productoVariantePublicId: string;
+  };
+  sucursalId: string | null;
+  resumen: {
+    saldoInicial: number;
+    entradas: number;
+    salidas: number;
+    saldoFinal: number;
+    valorInicial: string;
+    valorEntradas: string;
+    valorSalidas: string;
+    valorFinal: string;
+  };
+  data: KardexExportMovement[];
+  meta: { total: number };
+};
 
 @Injectable()
 export class StockService {
@@ -273,6 +355,242 @@ export class StockService {
     return this.findKardexByVariantWhere(empresaId, scope, query, {
       publicId: variantPublicId,
     });
+  }
+
+  async exportKardexByVariant(
+    empresaId: bigint,
+    scope: CommercialScope,
+    variantPublicId: string,
+    query: FindStockKardexQueryDto,
+  ): Promise<{ buffer: Buffer; fileName: string }> {
+    const data: KardexExportData = await this.findKardexByVariantWhere(
+      empresaId,
+      scope,
+      { ...query, page: 1, limit: MAX_KARDEX_EXPORT_ROWS },
+      { publicId: variantPublicId },
+    );
+
+    const sucursalNombre = data.sucursalId
+      ? ((
+          await this.prisma.sucursal.findUnique({
+            where: { id: BigInt(data.sucursalId) },
+            select: { nombre: true },
+          })
+        )?.nombre ?? null)
+      : null;
+
+    const buffer = await this.buildKardexWorkbook(data, {
+      sucursalNombre,
+      from: query.from,
+      to: query.to,
+      truncated: data.meta.total > MAX_KARDEX_EXPORT_ROWS,
+    });
+
+    const stamp = new Date().toISOString().slice(0, 10);
+    const code = data.producto.sku || data.producto.productoVariantePublicId;
+
+    return { buffer, fileName: `kardex-${code}-${stamp}.xlsx` };
+  }
+
+  private async buildKardexWorkbook(
+    data: KardexExportData,
+    meta: {
+      sucursalNombre: string | null;
+      from?: string;
+      to?: string;
+      truncated: boolean;
+    },
+  ): Promise<Buffer> {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Nuvex';
+    workbook.created = new Date();
+    const sheet = workbook.addWorksheet('Kardex');
+
+    sheet.columns = [
+      { width: 12 },
+      { width: 8 },
+      { width: 24 },
+      { width: 10 },
+      { width: 10 },
+      { width: 12 },
+      { width: 12 },
+      { width: 14 },
+      { width: 14 },
+      { width: 15 },
+      { width: 15 },
+      { width: 22 },
+      { width: 30 },
+      { width: 20 },
+      { width: 24 },
+    ];
+
+    sheet.mergeCells('A1:O1');
+    const title = sheet.getCell('A1');
+    title.value = 'Kardex de inventario';
+    title.font = { bold: true, size: 14 };
+    sheet.getRow(1).height = 24;
+
+    const variantLabel = [
+      data.producto.nombre,
+      data.producto.color?.nombre,
+      data.producto.talla,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const infoPairs: Array<[string, string]> = [
+      ['Producto', variantLabel],
+      ['SKU', data.producto.sku ?? '-'],
+      ['Código de barras', data.producto.codigoBarras ?? '-'],
+      ['Sucursal', meta.sucursalNombre ?? 'Todas las sucursales'],
+      ['Desde', meta.from ? formatKardexDate(meta.from) : 'Sin límite'],
+      ['Hasta', meta.to ? formatKardexDate(meta.to) : 'Sin límite'],
+      ['Generado', formatKardexDate(new Date().toISOString())],
+      ['Movimientos', String(data.meta.total)],
+    ];
+    infoPairs.slice(0, 4).forEach(([label, value], index) => {
+      sheet.getCell(2 + index, 1).value = label;
+      sheet.getCell(2 + index, 2).value = value;
+    });
+    infoPairs.slice(4).forEach(([label, value], index) => {
+      sheet.getCell(2 + index, 6).value = label;
+      sheet.getCell(2 + index, 7).value = value;
+    });
+    for (let row = 2; row <= 5; row += 1) {
+      sheet.getCell(row, 1).font = { bold: true };
+      sheet.getCell(row, 6).font = { bold: true };
+    }
+
+    if (meta.truncated) {
+      sheet.mergeCells('A7:O7');
+      const note = sheet.getCell('A7');
+      note.value = `Se exportaron los primeros ${MAX_KARDEX_EXPORT_ROWS.toLocaleString('es-PE')} movimientos. Ajusta el rango de fechas para ver el resto.`;
+      note.font = { italic: true, color: { argb: 'FF92400E' } };
+    }
+
+    sheet.getCell('A9').value = 'Resumen';
+    sheet.getCell('A9').font = { bold: true, size: 12 };
+
+    const summaryLabels = [
+      'Saldo inicial',
+      'Entradas',
+      'Salidas',
+      'Saldo final',
+      'Valor inicial',
+      'Valor entradas',
+      'Valor salidas',
+      'Valor final',
+    ];
+    const summaryValues = [
+      data.resumen.saldoInicial,
+      data.resumen.entradas,
+      data.resumen.salidas,
+      data.resumen.saldoFinal,
+      Number(data.resumen.valorInicial),
+      Number(data.resumen.valorEntradas),
+      Number(data.resumen.valorSalidas),
+      Number(data.resumen.valorFinal),
+    ];
+    summaryLabels.forEach((label, index) => {
+      const cell = sheet.getCell(10, index + 1);
+      cell.value = label;
+      cell.font = { bold: true };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FFF1F5F9' },
+      };
+      const valueCell = sheet.getCell(11, index + 1);
+      valueCell.value = summaryValues[index];
+      valueCell.numFmt = index < 4 ? '#,##0.##' : '"S/ " #,##0.00';
+      valueCell.font = { bold: true };
+    });
+
+    const headerRow = 13;
+    const headers = [
+      'Fecha',
+      'Hora',
+      'Tipo',
+      'Dirección',
+      'Cantidad',
+      'Stock anterior',
+      'Stock posterior',
+      'Costo unitario',
+      'Costo prom.',
+      'Valor movimiento',
+      'Valor stock',
+      'Sucursal',
+      'Motivo',
+      'Referencia',
+      'Usuario',
+    ];
+    const header = sheet.getRow(headerRow);
+    headers.forEach((value, index) => {
+      header.getCell(index + 1).value = value;
+    });
+    header.height = 26;
+    header.eachCell((cell) => {
+      cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: 'FF102A43' },
+      };
+      cell.alignment = {
+        vertical: 'middle',
+        horizontal: 'center',
+        wrapText: true,
+      };
+    });
+
+    const toNumber = (value: string | null) =>
+      value === null || value === undefined ? null : Number(value);
+
+    data.data.forEach((movement) => {
+      const createdAt = new Date(movement.createdAt);
+      const reference =
+        movement.traspasoPublicId ??
+        (movement.referenciaTipo
+          ? `${movement.referenciaTipo}${movement.referenciaId ? ` #${movement.referenciaId}` : ''}`
+          : '');
+
+      const row = sheet.addRow([
+        kardexDateFormatter.format(createdAt),
+        kardexTimeFormatter.format(createdAt),
+        kardexMovementLabels[movement.tipo] ?? movement.tipo,
+        movement.direccion === 'entrada' ? 'Entrada' : 'Salida',
+        movement.cantidad,
+        movement.stockAnterior,
+        movement.stockPosterior,
+        toNumber(movement.costoUnitario),
+        toNumber(movement.costoPromedioPosterior),
+        toNumber(movement.valorMovimiento),
+        toNumber(movement.valorStockPosterior),
+        movement.sucursal.nombre,
+        movement.motivo ?? '',
+        reference,
+        movement.creadoPor
+          ? `${movement.creadoPor.nombre} ${movement.creadoPor.apellido ?? ''}`.trim()
+          : '',
+      ]);
+
+      row.getCell(5).numFmt = '#,##0.##';
+      row.getCell(6).numFmt = '#,##0.##';
+      row.getCell(7).numFmt = '#,##0.##';
+      [8, 9, 10, 11].forEach((column) => {
+        row.getCell(column).numFmt = '"S/ " #,##0.00';
+      });
+    });
+
+    const lastRow = Math.max(headerRow, sheet.rowCount);
+    sheet.autoFilter = {
+      from: { row: headerRow, column: 1 },
+      to: { row: lastRow, column: headers.length },
+    };
+    sheet.views = [{ state: 'frozen', ySplit: headerRow }];
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return Buffer.from(buffer);
   }
 
   async findKardexVariants(
