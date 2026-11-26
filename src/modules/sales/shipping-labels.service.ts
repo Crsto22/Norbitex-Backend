@@ -3,13 +3,17 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { existsSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
 import PDFDocument from 'pdfkit';
+import sharp from 'sharp';
 import { Prisma, VentaEnvioEstado } from '@prisma/client';
 import {
   scopedCreatorId,
   type CommercialScope,
 } from '../../common/commercial-access';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LocalPdfLogoStorageService } from '../storage/local-pdf-logo-storage.service';
 import {
   BatchShippingLabelItemDto,
   PrintShippingLabelBatchDto,
@@ -23,6 +27,21 @@ const A4_WIDTH = 210 * 2.834645669;
 const A4_HEIGHT = 297 * 2.834645669;
 const MAX_LABELS_PER_BATCH = 250;
 
+const COLORS = {
+  text: '#111827',
+  muted: '#6b7280',
+  subtle: '#374151',
+  border: '#d1d5db',
+  divider: '#e5e7eb',
+  soft: '#f3f4f6',
+};
+
+const COURIER_LOGO_FILES: Record<string, string> = {
+  SHALOM: 'shalom.jpg',
+  OLVA: 'olva1.jpg',
+  MARVISUR: 'marvisur.png',
+};
+
 type RenderOptions = {
   columns: ShippingLabelColumns;
 };
@@ -34,18 +53,23 @@ type ShippingLabelSnapshot = {
   salePublicId: string;
   saleCode: string;
   businessName: string;
+  businessLogo: Buffer | null;
   branchName: string | null;
   service: string;
   serviceLabel: string;
+  footerLabel: string;
   destinationTitle: string;
   shippingCode: string;
   recipientName: string;
+  recipientDocumentType: string;
   recipientDocument: string | null;
   recipientPhone: string | null;
   agencyName: string;
   agencyAddress: string | null;
   agencyLocation: string | null;
   products: Array<{ description: string; quantity: number }>;
+  courierLogoPath: string | null;
+  dateLabel: string;
 };
 
 const PICKUP_METHOD = 'RECOJO';
@@ -54,10 +78,23 @@ const LOCAL_DELIVERY_METHODS = ['MOTORIZADO', 'DOMICILIO'] as const;
 const shippingLabelSaleSelect = {
   publicId: true,
   correlativo: true,
-  empresa: { select: { nombreComercial: true, razonSocial: true } },
+  empresa: {
+    select: {
+      id: true,
+      nombreComercial: true,
+      razonSocial: true,
+      logoUrl: true,
+      logoPdfUrl: true,
+    },
+  },
   sucursal: { select: { nombre: true } },
   cliente: {
-    select: { nombre: true, numeroDocumento: true, telefono: true },
+    select: {
+      nombre: true,
+      numeroDocumento: true,
+      telefono: true,
+      tipoDocumento: true,
+    },
   },
   detalles: {
     select: { descripcion: true, cantidad: true },
@@ -72,7 +109,10 @@ type ShippingLabelSale = Prisma.VentaGetPayload<{
 
 @Injectable()
 export class ShippingLabelsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly localPdfLogoStorageService: LocalPdfLogoStorageService,
+  ) {}
 
   async individual(
     empresaId: bigint,
@@ -136,15 +176,18 @@ export class ShippingLabelsService {
       select: shippingLabelSaleSelect,
     });
     const byPublicId = new Map(sales.map((sale) => [sale.publicId, sale]));
+    const logoCache = new Map<string, Promise<Buffer | null>>();
 
-    return items.map((item) => {
-      const sale = byPublicId.get(item.publicId);
-      if (!sale?.envio) throw new NotFoundException('Envio no encontrado');
-      return {
-        snapshot: this.buildSnapshot(sale),
-        packageCount: item.packageCount,
-      };
-    });
+    return Promise.all(
+      items.map(async (item) => {
+        const sale = byPublicId.get(item.publicId);
+        if (!sale?.envio) throw new NotFoundException('Envio no encontrado');
+        return {
+          snapshot: await this.buildSnapshot(sale, logoCache),
+          packageCount: item.packageCount,
+        };
+      }),
+    );
   }
 
   private async snapshot(
@@ -165,10 +208,13 @@ export class ShippingLabelsService {
       select: shippingLabelSaleSelect,
     });
     if (!sale?.envio) throw new NotFoundException('Envio no encontrado');
-    return this.buildSnapshot(sale);
+    return this.buildSnapshot(sale, new Map());
   }
 
-  private buildSnapshot(sale: ShippingLabelSale): ShippingLabelSnapshot {
+  private async buildSnapshot(
+    sale: ShippingLabelSale,
+    logoCache: Map<string, Promise<Buffer | null>>,
+  ): Promise<ShippingLabelSnapshot> {
     const envio = sale.envio!;
     const metodoEnvio = (envio.metodoEnvio ?? '').trim().toUpperCase();
     const isPickup = metodoEnvio === PICKUP_METHOD;
@@ -186,32 +232,57 @@ export class ShippingLabelsService {
       );
     }
 
+    const courier =
+      !isPickup && !isLocalDelivery ? (envio.agencia as string) : null;
     const recipientName =
-      envio.nombreCompleto?.trim() ||
-      sale.cliente?.nombre?.trim() ||
-      'CLIENTE';
-    const location = [
-      envio.agenciaDistrito,
-      envio.agenciaProvincia,
-      envio.agenciaDepartamento,
-    ]
-      .filter(Boolean)
-      .join(' / ');
+      envio.nombreCompleto?.trim() || sale.cliente?.nombre?.trim() || 'CLIENTE';
+    const recipientDocument =
+      envio.dni || sale.cliente?.numeroDocumento || null;
+    const recipientDocumentType = envio.dni
+      ? envio.tipoDocumento?.trim() || 'DNI'
+      : sale.cliente?.tipoDocumento
+        ? String(sale.cliente.tipoDocumento).toUpperCase()
+        : 'DNI';
+    const agencyLocation = isPickup
+      ? null
+      : [
+          envio.agenciaDepartamento,
+          envio.agenciaProvincia,
+          envio.agenciaDistrito,
+        ]
+          .filter(Boolean)
+          .join(' / ') || null;
     const referencia = envio.referenciaEntrega?.trim();
     const pickupAddress =
-      envio.agenciaDireccion?.trim() ||
-      envio.direccionEntrega?.trim() ||
-      null;
+      envio.agenciaDireccion?.trim() || envio.direccionEntrega?.trim() || null;
     const pickupStoreName =
-      sale.sucursal?.nombre?.trim() ||
-      envio.agenciaNombre?.trim() ||
-      'TIENDA';
+      sale.sucursal?.nombre?.trim() || envio.agenciaNombre?.trim() || 'TIENDA';
+    const agencyName = isPickup
+      ? pickupStoreName
+      : isLocalDelivery
+        ? envio.direccionEntrega?.trim() || 'SIN DIRECCION'
+        : shortAgencyName(envio.agenciaNombre) || (envio.agencia as string);
+    const agencyAddress = isPickup
+      ? pickupAddress
+      : isLocalDelivery
+        ? referencia
+          ? `Ref: ${referencia}`
+          : null
+        : envio.agenciaDireccion;
+    const businessLogo = await this.resolveBusinessLogo(
+      sale.empresa,
+      logoCache,
+    );
+    const dateSource = envio.fechaEnvio ?? envio.createdAt;
+    const dateTimeZone = envio.fechaEnvio ? 'UTC' : 'America/Lima';
+
     return {
       shippingId: envio.id,
       salePublicId: sale.publicId,
       saleCode: sale.correlativo,
       businessName:
         sale.empresa.nombreComercial || sale.empresa.razonSocial || 'NUVEX',
+      businessLogo,
       branchName: sale.sucursal?.nombre ?? null,
       service: isPickup
         ? PICKUP_METHOD
@@ -223,34 +294,86 @@ export class ShippingLabelsService {
         : isLocalDelivery
           ? metodoEnvio
           : (envio.agencia as string),
+      footerLabel: isPickup
+        ? 'RECOJO'
+        : isLocalDelivery
+          ? metodoEnvio
+          : (envio.agencia as string),
       destinationTitle: isPickup
         ? 'RECOJO EN TIENDA'
         : isLocalDelivery
           ? 'DIRECCION DE ENTREGA'
-          : 'AGENCIA DESTINO',
+          : 'DESTINO',
       shippingCode: envio.codigoPublico,
       recipientName,
-      recipientDocument:
-        envio.dni || sale.cliente?.numeroDocumento || null,
+      recipientDocumentType,
+      recipientDocument,
       recipientPhone: envio.celular || sale.cliente?.telefono || null,
-      agencyName: isPickup
-        ? pickupStoreName
-        : isLocalDelivery
-          ? envio.direccionEntrega?.trim() || 'SIN DIRECCION'
-          : envio.agenciaNombre?.trim() || (envio.agencia as string),
-      agencyAddress: isPickup
-        ? pickupAddress
-        : isLocalDelivery
-          ? referencia
-            ? `Ref: ${referencia}`
-            : null
-          : envio.agenciaDireccion,
-      agencyLocation: isPickup ? null : location,
+      agencyName,
+      agencyAddress,
+      agencyLocation,
       products: sale.detalles.map((detail) => ({
         description: detail.descripcion || 'Producto',
         quantity: detail.cantidad,
       })),
+      courierLogoPath: this.courierLogoPath(courier),
+      dateLabel: formatLabelDate(dateSource, dateTimeZone),
     };
+  }
+
+  private resolveBusinessLogo(
+    empresa: { logoUrl: string | null; logoPdfUrl: string | null },
+    cache: Map<string, Promise<Buffer | null>>,
+  ) {
+    const key = empresa.logoPdfUrl ?? empresa.logoUrl;
+    if (!key) return Promise.resolve(null);
+    const cached = cache.get(key);
+    if (cached) return cached;
+    const pending = this.loadBusinessLogo(empresa);
+    cache.set(key, pending);
+    return pending;
+  }
+
+  private async loadBusinessLogo(empresa: {
+    logoUrl: string | null;
+    logoPdfUrl: string | null;
+  }) {
+    let buffer: Buffer | null = null;
+    const localDataUri = await this.localPdfLogoStorageService.resolveToDataUri(
+      empresa.logoPdfUrl,
+    );
+    if (localDataUri) {
+      buffer = Buffer.from(
+        localDataUri.slice(localDataUri.indexOf(',') + 1),
+        'base64',
+      );
+    } else if (empresa.logoUrl) {
+      buffer = await this.fetchRemoteImage(empresa.logoUrl);
+    }
+    if (!buffer) return null;
+    try {
+      return await sharp(buffer).png().toBuffer();
+    } catch {
+      return null;
+    }
+  }
+
+  private async fetchRemoteImage(url: string) {
+    try {
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      return Buffer.from(await response.arrayBuffer());
+    } catch {
+      return null;
+    }
+  }
+
+  private courierLogoPath(courier: string | null) {
+    if (!courier) return null;
+    const fileName = COURIER_LOGO_FILES[courier];
+    if (!fileName) return null;
+    const path = resolve(process.cwd(), 'public', 'agencia', fileName);
+    return existsSync(path) ? path : null;
   }
 
   private audit(
@@ -266,7 +389,7 @@ export class ShippingLabelsService {
         ventaEnvioId: snapshot.shippingId,
         cantidadBultos: packageCount,
         snapshot: {
-          ...snapshot,
+          ...toAuditSnapshot(snapshot),
           shippingId: snapshot.shippingId.toString(),
           print: options,
         },
@@ -364,86 +487,165 @@ export class ShippingLabelsService {
   }
 
   private drawLabel(doc: PDFKit.PDFDocument, label: ShippingLabelSnapshot) {
-    const margin = 11;
+    const margin = 8;
     const width = LABEL_WIDTH - margin * 2;
-    let y = 10;
-    doc
-      .font('Helvetica-Bold')
-      .fontSize(9)
-      .fillColor('#111827')
-      .text(label.businessName, margin, y, { width: width * 0.62 });
-    doc.fontSize(11).text(label.serviceLabel, margin + width * 0.62, y - 1, {
-      width: width * 0.38,
-      align: 'right',
-    });
-    y += 17;
-    this.line(doc, margin, y, width, 1.2);
-    y += 5;
 
+    // Header: logo o inicial + nombre del negocio.
+    let y = 8;
+    if (label.businessLogo) {
+      doc.image(label.businessLogo, margin, y, {
+        fit: [24, 18],
+        valign: 'center',
+      });
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.5)
+        .fillColor(COLORS.text)
+        .text(label.businessName, margin + 30, y + 4, {
+          width: width - 30,
+          height: 14,
+          ellipsis: true,
+        });
+    } else {
+      const initial = label.businessName.trim().charAt(0).toUpperCase() || 'N';
+      doc
+        .circle(margin + 9, y + 9, 9)
+        .fillAndStroke(COLORS.soft, COLORS.border);
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(9)
+        .fillColor(COLORS.text)
+        .text(initial, margin, y + 4, { width: 18, align: 'center' });
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8.5)
+        .fillColor(COLORS.text)
+        .text(label.businessName, margin + 24, y + 4, {
+          width: width - 24,
+          height: 14,
+          ellipsis: true,
+        });
+    }
+    this.line(doc, margin, 30, width, 0.7, COLORS.divider);
+
+    // Destinatario.
     doc
       .font('Helvetica')
-      .fontSize(5.5)
-      .fillColor('#4b5563')
-      .text('DESTINATARIO', margin, y);
-    y += 7;
+      .fontSize(5)
+      .fillColor(COLORS.muted)
+      .text('DESTINATARIO', margin, 34);
     doc
       .font('Helvetica-Bold')
-      .fontSize(11)
-      .fillColor('#111827')
-      .text(label.recipientName.toUpperCase(), margin, y, {
+      .fontSize(9.5)
+      .fillColor(COLORS.text)
+      .text(label.recipientName.toUpperCase(), margin, 39, {
         width,
-        height: 15,
+        height: 13,
         ellipsis: true,
       });
-    y += 17;
-    doc.font('Helvetica').fontSize(6.5);
-    doc.text(
-      [
-        label.recipientDocument ? `DOC: ${label.recipientDocument}` : null,
-        label.recipientPhone ? `CEL: ${label.recipientPhone}` : null,
-      ]
-        .filter(Boolean)
-        .join('   '),
-      margin,
-      y,
-      { width },
-    );
-    y += 12;
-    this.line(doc, margin, y, width, 1);
-    y += 5;
 
     doc
       .font('Helvetica')
-      .fontSize(7)
-      .fillColor('#4b5563')
-      .text(label.destinationTitle, margin, y);
-    y += 10;
+      .fontSize(5)
+      .fillColor(COLORS.muted)
+      .text(label.recipientDocumentType, margin, 53);
     doc
-      .font('Helvetica-Bold')
-      .fontSize(11)
-      .fillColor('#111827')
-      .text(label.agencyName, margin, y, { width, height: 29, ellipsis: true });
-    y += 31;
+      .font('Helvetica')
+      .fontSize(5)
+      .fillColor(COLORS.muted)
+      .text('CELULAR', margin + width * 0.52, 53);
+    if (label.recipientDocument) {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8)
+        .fillColor(COLORS.text)
+        .text(label.recipientDocument, margin, 58, {
+          width: width * 0.5,
+          height: 11,
+          ellipsis: true,
+        });
+    }
+    if (label.recipientPhone) {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8)
+        .fillColor(COLORS.text)
+        .text(label.recipientPhone, margin + width * 0.52, 58, {
+          width: width * 0.48,
+          height: 11,
+          ellipsis: true,
+        });
+    }
+    this.line(doc, margin, 72, width, 0.7, COLORS.divider);
+
+    // Destino.
+    doc
+      .font('Helvetica')
+      .fontSize(5)
+      .fillColor(COLORS.muted)
+      .text(label.destinationTitle, margin, 76);
+
+    y = 81;
     if (label.agencyLocation) {
       doc
         .font('Helvetica')
-        .fontSize(8)
-        .text(label.agencyLocation, margin, y, { width });
-      y += 14;
+        .fontSize(7)
+        .fillColor(COLORS.subtle)
+        .text(label.agencyLocation, margin, y, {
+          width,
+          height: 9,
+          ellipsis: true,
+        });
+      y += 10;
     }
-    if (label.agencyAddress) {
-      doc.font('Helvetica').fontSize(8).text(label.agencyAddress, margin, y, {
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.5)
+      .fillColor(COLORS.text)
+      .text(label.agencyName, margin, y, {
         width,
-        height: 34,
+        height: 12,
         ellipsis: true,
       });
+    y += 13;
+    if (label.agencyAddress) {
+      doc
+        .font('Helvetica')
+        .fontSize(7)
+        .fillColor(COLORS.subtle)
+        .text(label.agencyAddress, margin, y, {
+          width,
+          height: 16,
+          ellipsis: true,
+        });
     }
-    y += 39;
 
+    // Pie: logo del courier (o metodo) + fecha.
+    this.line(doc, margin, 136, width, 0.7, COLORS.divider);
+    if (label.courierLogoPath) {
+      doc.image(label.courierLogoPath, margin, 141, { fit: [58, 14] });
+    } else {
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(7)
+        .fillColor(COLORS.text)
+        .text(label.footerLabel, margin, 143, {
+          width: width * 0.6,
+          height: 10,
+          ellipsis: true,
+        });
+    }
     doc
-      .rect(3, 3, LABEL_WIDTH - 6, LABEL_HEIGHT - 6)
-      .lineWidth(1)
-      .strokeColor('#111827')
+      .font('Helvetica-Bold')
+      .fontSize(7)
+      .fillColor(COLORS.text)
+      .text(label.dateLabel, margin, 143, { width, align: 'right' });
+
+    // Borde exterior redondeado, sin fondo de color.
+    doc
+      .roundedRect(2, 2, LABEL_WIDTH - 4, LABEL_HEIGHT - 4, 4)
+      .lineWidth(0.8)
+      .strokeColor(COLORS.border)
       .stroke();
   }
 
@@ -453,16 +655,50 @@ export class ShippingLabelsService {
     y: number,
     width: number,
     lineWidth: number,
+    color: string,
   ) {
     doc
       .moveTo(x, y)
       .lineTo(x + width, y)
       .lineWidth(lineWidth)
-      .strokeColor('#111827')
+      .strokeColor(color)
       .stroke();
   }
 }
 
 function safeFileName(value: string) {
   return value.replace(/[^a-zA-Z0-9-_]/g, '-');
+}
+
+function shortAgencyName(value: string | null | undefined) {
+  const text = (value ?? '').trim();
+  if (!text) return '';
+  const parts = text
+    .split(' / ')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 1 ? parts[parts.length - 1] : text;
+}
+
+function formatLabelDate(date: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('es-PE', {
+    weekday: 'long',
+    day: '2-digit',
+    month: '2-digit',
+    timeZone,
+  }).formatToParts(date);
+  const weekday = parts.find((part) => part.type === 'weekday')?.value ?? '';
+  const day = parts.find((part) => part.type === 'day')?.value ?? '';
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const text = `${weekday} ${day}/${month}`.replace(/\s+/g, ' ').trim();
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+}
+
+function toAuditSnapshot(snapshot: ShippingLabelSnapshot) {
+  const { businessLogo, courierLogoPath, ...rest } = snapshot;
+  return {
+    ...rest,
+    hasBusinessLogo: Boolean(businessLogo),
+    courierLogo: courierLogoPath ? basename(courierLogoPath) : null,
+  };
 }
