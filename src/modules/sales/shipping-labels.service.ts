@@ -22,7 +22,7 @@ import {
 } from './dto/shipping-label.dto';
 
 const LABEL_WIDTH = 115 * 2.834645669;
-const LABEL_HEIGHT = 60 * 2.834645669;
+const LABEL_HEIGHT = 70 * 2.834645669;
 const A4_WIDTH = 210 * 2.834645669;
 const A4_HEIGHT = 297 * 2.834645669;
 const MAX_LABELS_PER_BATCH = 250;
@@ -449,7 +449,7 @@ export class ShippingLabelsService {
     const margin = 18;
     const gap = 10;
     const columns = options.columns;
-    const rows = columns === 1 ? 3 : 5;
+    const rows = columns === 1 ? 3 : 4;
     const width = (A4_WIDTH - margin * 2 - gap * (columns - 1)) / columns;
     const height = (A4_HEIGHT - margin * 2 - gap * (rows - 1)) / rows;
 
@@ -491,127 +491,127 @@ export class ShippingLabelsService {
     const width = LABEL_WIDTH - margin * 2;
 
     // Header: logo o inicial + nombre del negocio.
-    let y = 6;
+    let y = 8;
     if (label.businessLogo) {
       doc.image(label.businessLogo, margin, y, {
-        fit: [26, 20],
+        fit: [28, 22],
         valign: 'center',
       });
       doc
         .font('Helvetica-Bold')
-        .fontSize(14)
+        .fontSize(15)
         .fillColor(COLORS.text)
-        .text(label.businessName, margin + 32, y + 2, {
-          width: width - 32,
-          height: 18,
+        .text(label.businessName, margin + 34, y + 3, {
+          width: width - 34,
+          height: 20,
           ellipsis: true,
         });
     } else {
       const initial = label.businessName.trim().charAt(0).toUpperCase() || 'N';
       doc
-        .circle(margin + 10, y + 10, 10)
+        .circle(margin + 11, y + 11, 11)
         .fillAndStroke(COLORS.soft, COLORS.border);
       doc
         .font('Helvetica-Bold')
-        .fontSize(13)
+        .fontSize(15)
         .fillColor(COLORS.text)
-        .text(initial, margin, y + 2, { width: 20, align: 'center' });
+        .text(initial, margin, y + 3, { width: 22, align: 'center' });
       doc
         .font('Helvetica-Bold')
-        .fontSize(14)
+        .fontSize(15)
         .fillColor(COLORS.text)
-        .text(label.businessName, margin + 26, y + 2, {
-          width: width - 26,
-          height: 18,
+        .text(label.businessName, margin + 28, y + 3, {
+          width: width - 28,
+          height: 20,
           ellipsis: true,
         });
     }
-    this.line(doc, margin, 28, width, 0.7, COLORS.divider);
+    this.line(doc, margin, 33, width, 0.7, COLORS.divider);
 
     // Destinatario.
     doc
       .font('Helvetica')
-      .fontSize(7)
+      .fontSize(9)
       .fillColor(COLORS.muted)
-      .text('DESTINATARIO', margin, 31);
+      .text('DESTINATARIO', margin, 36);
     doc
       .font('Helvetica-Bold')
-      .fontSize(16)
+      .fontSize(18)
       .fillColor(COLORS.text)
-      .text(label.recipientName.toUpperCase(), margin, 36, {
+      .text(label.recipientName.toUpperCase(), margin, 46, {
         width,
-        height: 17,
+        height: 20,
         ellipsis: true,
       });
 
     doc
       .font('Helvetica')
-      .fontSize(7)
+      .fontSize(9)
       .fillColor(COLORS.muted)
-      .text(label.recipientDocumentType, margin, 54);
+      .text(label.recipientDocumentType, margin, 68);
     doc
       .font('Helvetica')
-      .fontSize(7)
+      .fontSize(9)
       .fillColor(COLORS.muted)
-      .text('CELULAR', margin + width * 0.52, 54);
+      .text('CELULAR', margin + width * 0.52, 68);
     if (label.recipientDocument) {
       doc
         .font('Helvetica-Bold')
-        .fontSize(13)
+        .fontSize(15)
         .fillColor(COLORS.text)
-        .text(label.recipientDocument, margin, 60, {
+        .text(label.recipientDocument, margin, 78, {
           width: width * 0.5,
-          height: 14,
+          height: 17,
           ellipsis: true,
         });
     }
     if (label.recipientPhone) {
       doc
         .font('Helvetica-Bold')
-        .fontSize(13)
+        .fontSize(15)
         .fillColor(COLORS.text)
-        .text(label.recipientPhone, margin + width * 0.52, 60, {
+        .text(label.recipientPhone, margin + width * 0.52, 78, {
           width: width * 0.48,
-          height: 14,
+          height: 17,
           ellipsis: true,
         });
     }
-    this.line(doc, margin, 77, width, 0.7, COLORS.divider);
+    this.line(doc, margin, 98, width, 0.7, COLORS.divider);
 
     // Destino.
     doc
       .font('Helvetica')
-      .fontSize(7)
+      .fontSize(9)
       .fillColor(COLORS.muted)
-      .text(label.destinationTitle, margin, 81);
+      .text(label.destinationTitle, margin, 102);
 
-    y = 87;
+    y = 111;
     if (label.agencyLocation) {
       doc
         .font('Helvetica')
-        .fontSize(10.5)
+        .fontSize(12)
         .fillColor(COLORS.subtle)
         .text(label.agencyLocation, margin, y, {
           width,
-          height: 11,
+          height: 14,
           ellipsis: true,
         });
-      y += 12;
+      y += 15;
     }
     doc
       .font('Helvetica-Bold')
-      .fontSize(13.5)
+      .fontSize(15)
       .fillColor(COLORS.text)
       .text(label.agencyName, margin, y, {
         width,
-        height: 16,
+        height: 19,
         ellipsis: true,
       });
-    y += 17;
+    y += 20;
     if (label.agencyAddress) {
       doc
         .font('Helvetica')
-        .fontSize(10.5)
+        .fontSize(12)
         .fillColor(COLORS.subtle)
         .text(label.agencyAddress, margin, y, {
           width,
@@ -621,25 +621,25 @@ export class ShippingLabelsService {
     }
 
     // Pie: logo del courier (o metodo) + fecha.
-    this.line(doc, margin, 143, width, 0.7, COLORS.divider);
+    this.line(doc, margin, 170, width, 0.7, COLORS.divider);
     if (label.courierLogoPath) {
-      doc.image(label.courierLogoPath, margin, 148, { fit: [62, 16] });
+      doc.image(label.courierLogoPath, margin, 175, { fit: [64, 16] });
     } else {
       doc
         .font('Helvetica-Bold')
-        .fontSize(10)
+        .fontSize(11)
         .fillColor(COLORS.text)
-        .text(label.footerLabel, margin, 149, {
+        .text(label.footerLabel, margin, 176, {
           width: width * 0.6,
-          height: 12,
+          height: 13,
           ellipsis: true,
         });
     }
     doc
       .font('Helvetica-Bold')
-      .fontSize(10)
+      .fontSize(11)
       .fillColor(COLORS.text)
-      .text(label.dateLabel, margin, 149, { width, align: 'right' });
+      .text(label.dateLabel, margin, 176, { width, align: 'right' });
 
     // Borde exterior redondeado, sin fondo de color.
     doc
