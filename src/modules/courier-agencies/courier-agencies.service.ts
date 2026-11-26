@@ -43,6 +43,8 @@ type NormalizedAgency = {
   rawData: Prisma.InputJsonValue;
 };
 
+const COURIERS = Object.values(AgenciaCourierProveedor);
+
 @Injectable()
 export class CourierAgenciesService {
   private readonly logger = new Logger(CourierAgenciesService.name);
@@ -52,10 +54,9 @@ export class CourierAgenciesService {
 
   @Cron('0 15 3 * * *', { timeZone: 'America/Lima' })
   async syncDaily() {
-    const results = await Promise.allSettled([
-      this.sync(AgenciaCourierProveedor.SHALOM),
-      this.sync(AgenciaCourierProveedor.OLVA),
-    ]);
+    const results = await Promise.allSettled(
+      COURIERS.map((courier) => this.sync(courier)),
+    );
     for (const result of results) {
       if (result.status === 'rejected') {
         this.logger.error(
@@ -66,15 +67,11 @@ export class CourierAgenciesService {
   }
 
   async syncAll() {
-    const results = await Promise.allSettled([
-      this.sync(AgenciaCourierProveedor.SHALOM),
-      this.sync(AgenciaCourierProveedor.OLVA),
-    ]);
+    const results = await Promise.allSettled(
+      COURIERS.map((courier) => this.sync(courier)),
+    );
     return results.map((result, index) => ({
-      courier:
-        index === 0
-          ? AgenciaCourierProveedor.SHALOM
-          : AgenciaCourierProveedor.OLVA,
+      courier: COURIERS[index],
       ...(result.status === 'fulfilled'
         ? { ok: true, ...result.value }
         : { ok: false, error: message(result.reason) }),
@@ -277,9 +274,7 @@ export class CourierAgenciesService {
         : null,
     }));
     if (location) {
-      withDistance.sort(
-        (left, right) => left.distanceKm! - right.distanceKm!,
-      );
+      withDistance.sort((left, right) => left.distanceKm! - right.distanceKm!);
     }
     return withDistance.slice(0, take);
   }
@@ -333,9 +328,7 @@ export class CourierAgenciesService {
     }));
 
     if (hasLocation) {
-      withDistance.sort(
-        (left, right) => left.distanceKm! - right.distanceKm!,
-      );
+      withDistance.sort((left, right) => left.distanceKm! - right.distanceKm!);
     }
 
     return withDistance.slice(0, requestedTake);
@@ -355,11 +348,25 @@ export class CourierAgenciesService {
       return payload.data.map((item) => this.normalizeShalom(item));
     }
 
+    let carrier: string;
+    let normalize: (item: JsonRecord) => NormalizedAgency;
+    if (courier === AgenciaCourierProveedor.OLVA) {
+      carrier = 'olva';
+      normalize = (item) => this.normalizeOlva(item);
+    } else if (courier === AgenciaCourierProveedor.MARVISUR) {
+      carrier = 'marvisur';
+      normalize = (item) => this.normalizeMarvisur(item);
+    } else {
+      throw new ServiceUnavailableException(
+        `Catalogo no soportado: ${String(courier)}`,
+      );
+    }
+
     const agencies: NormalizedAgency[] = [];
     let page = 1;
     let totalPages = 1;
     do {
-      const url = `https://api.tracking-peru.com/v1/agencies?carrier=olva&page=${page}&per_page=100`;
+      const url = `https://api.tracking-peru.com/v1/agencies?carrier=${carrier}&page=${page}&per_page=100`;
       const payload = await this.fetchJson<{
         agencies?: JsonRecord[];
         pagination?: { total_pages?: number };
@@ -369,12 +376,10 @@ export class CourierAgenciesService {
         !payload.pagination?.total_pages
       ) {
         throw new ServiceUnavailableException(
-          'Respuesta invalida del catalogo Olva',
+          `Respuesta invalida del catalogo ${courier}`,
         );
       }
-      agencies.push(
-        ...payload.agencies.map((item) => this.normalizeOlva(item)),
-      );
+      agencies.push(...payload.agencies.map(normalize));
       totalPages = payload.pagination.total_pages;
       page += 1;
     } while (page <= totalPages);
@@ -440,6 +445,30 @@ export class CourierAgenciesService {
     };
   }
 
+  private normalizeMarvisur(source: JsonRecord): NormalizedAgency {
+    const location = record(source.location);
+    const geo = record(source.geo);
+    return {
+      externalId: required(source.id, 'id de agencia Marvisur'),
+      nombre: required(source.name, 'nombre de agencia Marvisur'),
+      tipoSede: string(source.kind_raw ?? source.kind),
+      direccion: string(location.address),
+      referencia: string(source.reference),
+      telefono: firstString(source.phones),
+      departamento: string(location.department),
+      provincia: string(location.province),
+      distrito: string(location.district),
+      ubigeo: string(location.ubigeo),
+      latitud: numeric(geo.lat),
+      longitud: numeric(geo.lng),
+      horario: json(source.hours),
+      servicios: json(source.services),
+      registrableDestino: true,
+      fuenteActualizadaAt: date(source.synced_at),
+      rawData: source as Prisma.InputJsonValue,
+    };
+  }
+
   private async fetchJson<T>(url: string): Promise<T> {
     let lastError: unknown;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -467,6 +496,16 @@ function record(value: unknown): JsonRecord {
 }
 function string(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+function firstString(value: unknown) {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = string(item);
+      if (text) return text;
+    }
+    return null;
+  }
+  return string(value);
 }
 function required(value: unknown, label: string) {
   const normalized =

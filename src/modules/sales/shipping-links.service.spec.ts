@@ -477,6 +477,31 @@ describe('ShippingLinksService', () => {
     );
   });
 
+  it('resuelve el proveedor Marvisur al buscar agencias', async () => {
+    prisma.ventaEnvio.findUnique.mockResolvedValue({
+      ...pendingShipping,
+      venta: {
+        estado: VentaEstado.completada,
+        correlativo: 'NV01-000001',
+        empresa: { nombreComercial: 'Tienda', logoUrl: null },
+      },
+    });
+    courierAgencies.search.mockResolvedValue([{ externalId: '7' }]);
+
+    await expect(
+      service.findPublicAgencies('Abc234Def567', {
+        agencia: VentaEnvioAgencia.MARVISUR,
+        q: 'aban',
+      }),
+    ).resolves.toEqual([{ externalId: '7' }]);
+    expect(courierAgencies.search).toHaveBeenCalledWith(
+      'MARVISUR',
+      'aban',
+      50,
+      undefined,
+    );
+  });
+
   it('ordena agencias cercanas usando la ubicacion del cliente', async () => {
     prisma.ventaEnvio.findUnique.mockResolvedValue({
       ...pendingShipping,

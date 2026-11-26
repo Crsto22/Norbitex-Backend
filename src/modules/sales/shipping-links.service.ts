@@ -561,7 +561,7 @@ export class ShippingLinksService {
     dni: string | null;
     tipoDocumento: string;
     celular: string | null;
-    agencia: 'SHALOM' | 'OLVA' | null;
+    agencia: VentaEnvioAgencia | null;
     agenciaExternalId: string | null;
     agenciaNombre: string | null;
     agenciaDireccion: string | null;
@@ -634,8 +634,7 @@ export class ShippingLinksService {
     const productos = new Map<string, number>();
     for (const detalle of envio.venta.detalles) {
       const nombre =
-        detalle.descripcion?.trim() ||
-        detalle.productoVariante.producto.nombre;
+        detalle.descripcion?.trim() || detalle.productoVariante.producto.nombre;
       productos.set(nombre, (productos.get(nombre) ?? 0) + detalle.cantidad);
     }
 
@@ -690,8 +689,11 @@ export class ShippingLinksService {
   }
 
   private toCourierProvider(agency: VentaEnvioAgencia) {
-    return agency === VentaEnvioAgencia.SHALOM
-      ? AgenciaCourierProveedor.SHALOM
-      : AgenciaCourierProveedor.OLVA;
+    const providers: Record<VentaEnvioAgencia, AgenciaCourierProveedor> = {
+      [VentaEnvioAgencia.SHALOM]: AgenciaCourierProveedor.SHALOM,
+      [VentaEnvioAgencia.OLVA]: AgenciaCourierProveedor.OLVA,
+      [VentaEnvioAgencia.MARVISUR]: AgenciaCourierProveedor.MARVISUR,
+    };
+    return providers[agency];
   }
 }

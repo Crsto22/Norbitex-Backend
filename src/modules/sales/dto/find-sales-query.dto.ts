@@ -42,8 +42,8 @@ export class FindDeliveriesQueryDto extends HistoryDateQueryDto {
 
   @IsOptional()
   @Type(() => String)
-  @IsIn(['SHALOM', 'OLVA', 'MOTORIZADO', 'DOMICILIO'])
-  servicio?: 'SHALOM' | 'OLVA' | 'MOTORIZADO' | 'DOMICILIO';
+  @IsIn(['SHALOM', 'OLVA', 'MARVISUR', 'MOTORIZADO', 'DOMICILIO'])
+  servicio?: 'SHALOM' | 'OLVA' | 'MARVISUR' | 'MOTORIZADO' | 'DOMICILIO';
 
   @IsOptional()
   @IsString()

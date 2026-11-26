@@ -348,6 +348,7 @@ enum VentaEnvioIncidenciaEstado {
 enum VentaEnvioAgencia {
   SHALOM
   OLVA
+  MARVISUR
 }
 
 enum ShalomIntegrationStatus {
@@ -379,6 +380,7 @@ model ShalomIntegration {
 enum AgenciaCourierProveedor {
   SHALOM
   OLVA
+  MARVISUR
 }
 
 enum AgenciaCourierSincronizacionEstado {

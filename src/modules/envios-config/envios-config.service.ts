@@ -7,6 +7,7 @@ export const ENVIO_METODOS = [
   { metodo: 'DOMICILIO', nombre: 'Envío a domicilio', tipo: 'domicilio' },
   { metodo: 'SHALOM', nombre: 'Shalom', tipo: 'courier' },
   { metodo: 'OLVA', nombre: 'Olva', tipo: 'courier' },
+  { metodo: 'MARVISUR', nombre: 'Marvisur', tipo: 'courier' },
 ] as const;
 
 export type EnvioMetodo = (typeof ENVIO_METODOS)[number]['metodo'];

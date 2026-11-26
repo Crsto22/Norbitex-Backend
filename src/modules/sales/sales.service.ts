@@ -1615,7 +1615,9 @@ export class SalesService {
       ],
     };
     const servicioWhere: Prisma.VentaWhereInput | null = query.servicio
-      ? query.servicio === 'SHALOM' || query.servicio === 'OLVA'
+      ? query.servicio === 'SHALOM' ||
+        query.servicio === 'OLVA' ||
+        query.servicio === 'MARVISUR'
         ? {
             envio: {
               is: {
@@ -1688,6 +1690,7 @@ export class SalesService {
       todos: 0,
       shalom: 0,
       olva: 0,
+      marvisur: 0,
       motorizado: 0,
       domicilio: 0,
       recojo: 0,
@@ -1728,6 +1731,8 @@ export class SalesService {
         counts.shalom += total;
       } else if (metodo === 'OLVA' || agencia === 'OLVA') {
         counts.olva += total;
+      } else if (metodo === 'MARVISUR' || agencia === 'MARVISUR') {
+        counts.marvisur += total;
       }
     }
 

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 import { AgenciaCourierProveedor } from '@prisma/client';
 import { CourierAgenciesService } from './courier-agencies.service';
 
@@ -102,6 +103,75 @@ describe('CourierAgenciesService', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(prisma.agenciaCourier.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.agenciaCourier.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('recorre todas las paginas de Marvisur antes de finalizar la sincronizacion', async () => {
+    const fetchMock: jest.SpiedFunction<typeof fetch> = jest
+      .spyOn(global, 'fetch')
+      .mockResolvedValueOnce(
+        response({
+          agencies: [marvisurAgency('7')],
+          pagination: { total_pages: 2 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        response({
+          agencies: [marvisurAgency('8')],
+          pagination: { total_pages: 2 },
+        }),
+      );
+
+    await expect(
+      service.sync(AgenciaCourierProveedor.MARVISUR),
+    ).resolves.toMatchObject({
+      totalRecibidas: 2,
+      creadas: 2,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(prisma.agenciaCourier.upsert).toHaveBeenCalledTimes(2);
+    expect(prisma.agenciaCourier.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('normaliza Marvisur con telefono en array, referencia y sin ubigeo', async () => {
+    mockFetch({
+      agencies: [
+        {
+          id: '7',
+          name: 'ABANCAY',
+          location: {
+            address:
+              'AV. PANAMERICANA LT. 10 KM. 2.5. SECT. NACCHERO - ABANCAY',
+            department: 'APURIMAC',
+            province: 'ABANCAY',
+            district: 'ABANCAY',
+          },
+          reference: '200M PASANDO EL TERMINAL WARI PALOMINO',
+          geo: { lat: -13.639144616419, lng: -72.9027672685471 },
+          phones: ['930941480', '930950869'],
+          hours: { text: ['LUN - SAB: 8:00 AM - 6:00 PM'] },
+          services: { dropoff: true, pickup: true },
+          kind: 'office',
+          synced_at: '2026-11-25T12:42:53.074Z',
+        },
+      ],
+      pagination: { total_pages: 1 },
+    });
+
+    await service.sync(AgenciaCourierProveedor.MARVISUR);
+
+    expect(prisma.agenciaCourier.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          courier: AgenciaCourierProveedor.MARVISUR,
+          externalId: '7',
+          nombre: 'ABANCAY',
+          telefono: '930941480',
+          referencia: '200M PASANDO EL TERMINAL WARI PALOMINO',
+          ubigeo: null,
+          registrableDestino: true,
+        }),
+      }),
+    );
   });
 
   it('registra el fallo y conserva las agencias actuales si una fuente no responde', async () => {
@@ -224,7 +294,10 @@ describe('CourierAgenciesService', () => {
     await service.sync(AgenciaCourierProveedor.SHALOM);
 
     const calls = prisma.agenciaCourier.upsert.mock.calls.map(
-      (call) => call[0] as { create: { externalId: string; registrableDestino: boolean } },
+      (call) =>
+        call[0] as {
+          create: { externalId: string; registrableDestino: boolean };
+        },
     );
     const porDefinir = calls.find((call) => call.create.externalId === '747');
     const destinoHabilitado = calls.find(
@@ -237,7 +310,8 @@ describe('CourierAgenciesService', () => {
 
   function mockFetch(payload: unknown): jest.SpiedFunction<typeof fetch> {
     return jest.spyOn(global, 'fetch').mockResolvedValue(response(payload));
-  }  function response(payload: unknown) {
+  }
+  function response(payload: unknown) {
     return new Response(JSON.stringify(payload), { status: 200 });
   }
   function olvaAgency(id: string) {
@@ -256,6 +330,24 @@ describe('CourierAgenciesService', () => {
       hours: { weekly: [] },
       services: { pickup: true },
       synced_at: '2026-11-05T00:00:00.000Z',
+    };
+  }
+  function marvisurAgency(id: string) {
+    return {
+      id,
+      name: `MARVISUR ${id}`,
+      kind: 'office',
+      location: {
+        address: 'AV. PRINCIPAL 123',
+        department: 'LIMA',
+        province: 'LIMA',
+        district: 'LIMA',
+      },
+      geo: { lat: -12.04, lng: -77.04 },
+      phones: ['999999999'],
+      hours: { text: ['LUN - SAB: 8:00 AM - 6:00 PM'] },
+      services: { pickup: true },
+      synced_at: '2026-11-25T00:00:00.000Z',
     };
   }
 });
