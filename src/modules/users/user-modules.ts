@@ -25,6 +25,11 @@ export const userModules = [
     route: '/gastos/categorias',
   },
   {
+    key: 'gastos',
+    label: 'Gastos',
+    route: '/gastos',
+  },
+  {
     key: 'historial-ventas',
     label: 'Historial de ventas',
     route: '/historial/ventas',

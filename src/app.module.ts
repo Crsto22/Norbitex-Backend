@@ -27,6 +27,7 @@ import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { DocumentoConsultaModule } from './modules/documento-consulta/documento-consulta.module';
 import { EmployeesModule } from './modules/employees/employees.module';
 import { ExpenseCategoriesModule } from './modules/expense-categories/expense-categories.module';
+import { ExpensesModule } from './modules/expenses/expenses.module';
 import { GuiaRemisionModule } from './modules/guia-remision/guia-remision.module';
 import { ColorsModule } from './modules/colors/colors.module';
 import { PaymentMethodsModule } from './modules/payment-methods/payment-methods.module';
@@ -99,6 +100,7 @@ import { validateEnvironment } from './config/environment';
     DocumentoConsultaModule,
     EmployeesModule,
     ExpenseCategoriesModule,
+    ExpensesModule,
     GuiaRemisionModule,
     ProductsModule,
     PurchasesModule,

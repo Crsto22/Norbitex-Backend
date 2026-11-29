@@ -571,6 +571,7 @@ model Empresa {
   marcas                          Marca[]
   categorias                      Categoria[]
   categoriasGasto                 CategoriaGasto[]
+  gastos                          Gasto[]
   sucursales                      Sucursal[]
   clientes                        Cliente[]
   proveedores                     Proveedor[]
@@ -884,6 +885,7 @@ model Sucursal {
   puntosQrAsistencia         PuntoQrAsistencia[]
   marcajesAsistencia         MarcajeAsistencia[]
   cuentasPorCobrar           CuentaPorCobrar[]
+  gastos                     Gasto[]
   billingEstablishments      BillingEstablishmentMapping[]
 
   @@unique([empresaId, nombreKey])
@@ -985,11 +987,59 @@ model CategoriaGasto {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   empresa            Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  gastos             Gasto[]
 
   @@unique([empresaId, nombreKey])
   @@index([empresaId])
   @@index([deletedAt])
   @@map("categoria_gasto")
+}
+
+enum GastoMetodoPago {
+  efectivo
+  transferencia
+  tarjeta
+  yape
+  plin
+  otro
+}
+
+enum GastoEstado {
+  pendiente
+  aprobado
+  rechazado
+}
+
+model Gasto {
+  id               BigInt          @id @default(autoincrement())
+  empresaId        BigInt          @map("empresa_id")
+  sucursalId       BigInt?         @map("sucursal_id")
+  categoriaGastoId BigInt          @map("categoria_gasto_id")
+  monto            Decimal         @db.Decimal(12, 2)
+  fecha            DateTime        @db.Date
+  metodoPago       GastoMetodoPago @default(efectivo) @map("metodo_pago")
+  descripcion      String?         @db.VarChar(500)
+  comprobanteRuc   Boolean         @default(false) @map("comprobante_ruc")
+  recurrente       Boolean         @default(false)
+  estado           GastoEstado     @default(pendiente)
+  registradoPorId  BigInt          @map("registrado_por_id")
+  aprobadoPorId    BigInt?         @map("aprobado_por_id")
+  aprobadoAt       DateTime?       @map("aprobado_at") @db.Timestamptz(6)
+  deletedAt        DateTime?       @map("deleted_at") @db.Timestamptz(6)
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  empresa          Empresa         @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  sucursal         Sucursal?       @relation(fields: [sucursalId], references: [id], onDelete: SetNull)
+  categoriaGasto   CategoriaGasto  @relation(fields: [categoriaGastoId], references: [id], onDelete: Restrict)
+  registradoPor    Usuario         @relation("GastoRegistradoPor", fields: [registradoPorId], references: [id], onDelete: Restrict)
+  aprobadoPor      Usuario?        @relation("GastoAprobadoPor", fields: [aprobadoPorId], references: [id], onDelete: SetNull)
+
+  @@index([empresaId, fecha])
+  @@index([empresaId, estado])
+  @@index([empresaId, categoriaGastoId])
+  @@index([sucursalId])
+  @@index([deletedAt])
+  @@map("gasto")
 }
 
 model UnidadMedida {
@@ -1286,6 +1336,8 @@ model Usuario {
   afiliadosActualizados              Afiliado[]                           @relation("AfiliadoActualizadoPor")
   liquidacionesAfiliadoCerradas      LiquidacionAfiliado[]                @relation("LiquidacionAfiliadoCerradaPor")
   liquidacionesAfiliadoPagadas       LiquidacionAfiliado[]                @relation("LiquidacionAfiliadoPagadaPor")
+  gastosRegistrados                  Gasto[]                              @relation("GastoRegistradoPor")
+  gastosAprobados                    Gasto[]                              @relation("GastoAprobadoPor")
 
   @@map("usuario")
 }
