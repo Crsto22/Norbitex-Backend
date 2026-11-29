@@ -572,6 +572,7 @@ model Empresa {
   categorias                      Categoria[]
   categoriasGasto                 CategoriaGasto[]
   gastos                          Gasto[]
+  presupuestosGasto               PresupuestoGasto[]
   sucursales                      Sucursal[]
   clientes                        Cliente[]
   proveedores                     Proveedor[]
@@ -988,6 +989,7 @@ model CategoriaGasto {
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   empresa            Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   gastos             Gasto[]
+  presupuestos       PresupuestoGasto[]
 
   @@unique([empresaId, nombreKey])
   @@index([empresaId])
@@ -1040,6 +1042,23 @@ model Gasto {
   @@index([sucursalId])
   @@index([deletedAt])
   @@map("gasto")
+}
+
+model PresupuestoGasto {
+  id               BigInt         @id @default(autoincrement())
+  empresaId        BigInt         @map("empresa_id")
+  categoriaGastoId BigInt         @map("categoria_gasto_id")
+  month            Int
+  year             Int
+  monto            Decimal        @db.Decimal(12, 2)
+  createdAt        DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  empresa          Empresa        @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  categoriaGasto   CategoriaGasto @relation(fields: [categoriaGastoId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaId, categoriaGastoId, month, year])
+  @@index([empresaId, year, month])
+  @@map("presupuesto_gasto")
 }
 
 model UnidadMedida {
