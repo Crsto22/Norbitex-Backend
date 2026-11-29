@@ -331,7 +331,8 @@ export class ExpensesService {
   }
 
   private clearCache(empresaId: bigint) {
-    this.cache.deletePrefix(this.cachePrefix(empresaId));
+    void empresaId;
+    this.cache.deletePrefix('gastos:');
   }
 
   private getDefaultPaginationLimit() {

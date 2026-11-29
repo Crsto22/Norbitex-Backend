@@ -4,7 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Prisma } from '@prisma/client';
+import { GastoEstado, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ResponseCacheService } from '../../common/cache/response-cache.service';
 import { CreateExpenseCategoryDto } from './dto/create-expense-category.dto';
@@ -76,9 +76,43 @@ export class ExpenseCategoriesService {
         }),
       ]);
     const totalPages = Math.max(1, Math.ceil(total / limit));
+    const now = new Date();
+    const monthStart = new Date(Date.UTC(now.getFullYear(), now.getMonth(), 1));
+    const monthEnd = new Date(
+      Date.UTC(now.getFullYear(), now.getMonth() + 1, 1),
+    );
+    const monthGroups = await this.prisma.gasto.groupBy({
+      by: ['categoriaGastoId'],
+      where: {
+        empresaId,
+        deletedAt: null,
+        fecha: { gte: monthStart, lt: monthEnd },
+        NOT: { estado: GastoEstado.rechazado },
+      },
+      _count: { _all: true },
+      _sum: { monto: true },
+    });
+    const monthMap = new Map(
+      monthGroups.map((group) => [
+        group.categoriaGastoId.toString(),
+        {
+          gastosMes: group._count._all,
+          gastadoMes: group._sum.monto ?? new Prisma.Decimal(0),
+        },
+      ]),
+    );
+    let totalGastadoMes = new Prisma.Decimal(0);
+    let totalGastosMes = 0;
+
+    for (const group of monthGroups) {
+      totalGastadoMes = totalGastadoMes.plus(group._sum.monto ?? 0);
+      totalGastosMes += group._count._all;
+    }
 
     return {
-      data: categories.map((category) => this.toResponse(category)),
+      data: categories.map((category) =>
+        this.toResponse(category, monthMap.get(category.id.toString())),
+      ),
       meta: {
         page,
         limit,
@@ -86,6 +120,8 @@ export class ExpenseCategoriesService {
         totalPages,
         activeTotal,
         inactiveTotal,
+        totalGastadoMes: totalGastadoMes.toString(),
+        totalGastosMes,
       },
     };
   }
@@ -259,7 +295,8 @@ export class ExpenseCategoriesService {
   }
 
   private clearCache(empresaId: bigint) {
-    this.cache.deletePrefix(this.cachePrefix(empresaId));
+    void empresaId;
+    this.cache.deletePrefix('gastos:');
   }
 
   private getDefaultPaginationLimit() {
@@ -281,17 +318,20 @@ export class ExpenseCategoriesService {
     return Math.min(defaultLimit, maxLimit);
   }
 
-  private toResponse(category: {
-    id: bigint;
-    empresaId: bigint;
-    nombre: string;
-    descripcion: string | null;
-    color: string;
-    presupuestoMensual: Prisma.Decimal | null;
-    activo: boolean;
-    createdAt: Date;
-    updatedAt: Date;
-  }) {
+  private toResponse(
+    category: {
+      id: bigint;
+      empresaId: bigint;
+      nombre: string;
+      descripcion: string | null;
+      color: string;
+      presupuestoMensual: Prisma.Decimal | null;
+      activo: boolean;
+      createdAt: Date;
+      updatedAt: Date;
+    },
+    month?: { gastosMes: number; gastadoMes: Prisma.Decimal },
+  ) {
     return {
       id: category.id.toString(),
       empresaId: category.empresaId.toString(),
@@ -303,6 +343,8 @@ export class ExpenseCategoriesService {
           ? null
           : category.presupuestoMensual.toString(),
       activo: category.activo,
+      gastosMes: month?.gastosMes ?? 0,
+      gastadoMes: month ? month.gastadoMes.toString() : '0.00',
       createdAt: category.createdAt,
       updatedAt: category.updatedAt,
     };
