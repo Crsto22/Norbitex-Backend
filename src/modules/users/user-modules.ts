@@ -20,6 +20,11 @@ export const userModules = [
     route: '/cuentas-por-cobrar',
   },
   {
+    key: 'categorias-gastos',
+    label: 'Categoría de Gastos',
+    route: '/gastos/categorias',
+  },
+  {
     key: 'historial-ventas',
     label: 'Historial de ventas',
     route: '/historial/ventas',

@@ -570,6 +570,7 @@ model Empresa {
   tallas                          Talla[]
   marcas                          Marca[]
   categorias                      Categoria[]
+  categoriasGasto                 CategoriaGasto[]
   sucursales                      Sucursal[]
   clientes                        Cliente[]
   proveedores                     Proveedor[]
@@ -969,6 +970,26 @@ model Categoria {
   @@index([empresaId])
   @@index([deletedAt])
   @@map("categoria")
+}
+
+model CategoriaGasto {
+  id                 BigInt    @id @default(autoincrement())
+  empresaId          BigInt    @map("empresa_id")
+  nombre             String    @db.VarChar(120)
+  nombreKey          String    @map("nombre_key") @db.VarChar(140)
+  descripcion        String?   @db.VarChar(500)
+  color              String    @default("#101d69") @db.VarChar(20)
+  presupuestoMensual Decimal?  @map("presupuesto_mensual") @db.Decimal(12, 2)
+  activo             Boolean   @default(true)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  empresa            Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaId, nombreKey])
+  @@index([empresaId])
+  @@index([deletedAt])
+  @@map("categoria_gasto")
 }
 
 model UnidadMedida {
