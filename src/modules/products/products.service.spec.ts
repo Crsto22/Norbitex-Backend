@@ -85,6 +85,40 @@ describe('product branch filter', () => {
       },
     });
   });
+
+  it('includes out-of-stock variants when branch stock is not required', () => {
+    const service = new ProductsService(
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+    const where = (
+      service as unknown as {
+        buildProductVariantWhere: (params: {
+          empresaId: bigint;
+          colorId: bigint | null;
+          tallaId: bigint | null;
+          sucursalId: bigint | null;
+          requireBranchStock?: boolean;
+        }) => unknown;
+      }
+    ).buildProductVariantWhere({
+      empresaId: 1n,
+      colorId: null,
+      tallaId: null,
+      sucursalId: 2n,
+      requireBranchStock: false,
+    });
+
+    expect(where).toEqual({
+      empresaId: 1n,
+      activo: true,
+      deletedAt: null,
+    });
+  });
 });
 
 const exportProduct = {

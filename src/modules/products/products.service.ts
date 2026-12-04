@@ -172,35 +172,87 @@ export class ProductsService {
       colorId,
       tallaId,
       sucursalId,
+      requireBranchStock: query.includeOutOfStock !== true,
+    });
+    const baseWhere = this.buildProductWhere({
+      empresaId,
+      query,
+      colorId,
+      tallaId,
+      sucursalId,
+      requireBranchStock: false,
+    });
+    const inStockWhere = this.buildProductWhere({
+      empresaId,
+      query,
+      colorId,
+      tallaId,
+      sucursalId,
       requireBranchStock: true,
     });
 
-    const [products, total, activeTotal, inactiveTotal] =
-      await this.prisma.$transaction([
-        this.prisma.producto.findMany({
-          where,
-          include: productInclude,
-          orderBy: [{ activo: 'desc' }, { createdAt: 'desc' }],
-          skip: (page - 1) * limit,
-          take: limit,
-        }),
-        this.prisma.producto.count({ where }),
-        this.prisma.producto.count({
-          where: {
-            empresaId,
-            deletedAt: null,
-            activo: true,
+    const [
+      products,
+      total,
+      activeTotal,
+      inactiveTotal,
+      baseTotal,
+      inStockTotal,
+      stockVariants,
+    ] = await this.prisma.$transaction([
+      this.prisma.producto.findMany({
+        where,
+        include: productInclude,
+        orderBy: [{ activo: 'desc' }, { createdAt: 'desc' }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      this.prisma.producto.count({ where }),
+      this.prisma.producto.count({
+        where: {
+          empresaId,
+          deletedAt: null,
+          activo: true,
+        },
+      }),
+      this.prisma.producto.count({
+        where: {
+          empresaId,
+          deletedAt: null,
+          activo: false,
+        },
+      }),
+      this.prisma.producto.count({ where: baseWhere }),
+      this.prisma.producto.count({ where: inStockWhere }),
+      this.prisma.productoVariante.findMany({
+        where: {
+          producto: baseWhere,
+          activo: true,
+          deletedAt: null,
+        },
+        select: {
+          precioVenta: true,
+          inventarios: {
+            where: sucursalId ? { sucursalId } : {},
+            select: { stockActual: true },
           },
-        }),
-        this.prisma.producto.count({
-          where: {
-            empresaId,
-            deletedAt: null,
-            activo: false,
-          },
-        }),
-      ]);
+        },
+      }),
+    ]);
     const totalPages = Math.max(1, Math.ceil(total / limit));
+    const outOfStockTotal = Math.max(0, baseTotal - inStockTotal);
+    const inventoryValueTotal = Number(
+      stockVariants
+        .reduce((sum, variant) => {
+          const stock = variant.inventarios.reduce(
+            (stockSum, inventory) => stockSum + inventory.stockActual,
+            0,
+          );
+
+          return sum + Number(variant.precioVenta) * stock;
+        }, 0)
+        .toFixed(2),
+    );
 
     return {
       data: products.map((product) => this.toResponse(product, { sucursalId })),
@@ -211,6 +263,9 @@ export class ProductsService {
         totalPages,
         activeTotal,
         inactiveTotal,
+        inStockTotal,
+        outOfStockTotal,
+        inventoryValueTotal,
       },
     };
   }

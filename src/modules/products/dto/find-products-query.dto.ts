@@ -1,5 +1,13 @@
-import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import {
+  IsBoolean,
+  IsIn,
+  IsInt,
+  IsOptional,
+  IsString,
+  Max,
+  Min,
+} from 'class-validator';
 
 export class FindProductsQueryDto {
   @IsOptional()
@@ -38,6 +46,11 @@ export class FindProductsQueryDto {
   @IsOptional()
   @IsString()
   sucursalId?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => value === 'true' || value === true)
+  @IsBoolean()
+  includeOutOfStock?: boolean;
 
   @IsOptional()
   @IsIn(['active', 'inactive'])
